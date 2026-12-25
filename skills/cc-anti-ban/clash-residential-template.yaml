@@ -15,6 +15,11 @@ find-process-mode: always
 geodata-mode: true
 tcp-concurrent: true
 unified-delay: true
+keep-alive-idle: 15
+keep-alive-interval: 15
+profile:
+  store-selected: true
+  store-fake-ip: true
 dns:
   enable: true
   ipv6: false
@@ -29,8 +34,6 @@ dns:
   nameserver:
   - https://1.1.1.1/dns-query#入站协议
   - https://8.8.8.8/dns-query#入站协议
-  - tls://1.1.1.1#入站协议
-  - tls://8.8.8.8#入站协议
   nameserver-policy:
     +.cn:
     - https://doh.pub/dns-query#DIRECT
@@ -250,6 +253,7 @@ proxy-groups:
   - DIRECT
 # 规则按首次命中生效。住宅出口由 VPS 上的 Xray 按账户选择。
 rules:
+- IP-CIDR,198.18.0.0/15,REJECT,no-resolve
 - DOMAIN-KEYWORD,hcaptcha,AI 服务
 - IP-CIDR,192.0.2.10/32,DIRECT,no-resolve
 - DOMAIN,sub.example.net,入站协议

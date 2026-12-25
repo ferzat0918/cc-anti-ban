@@ -36,20 +36,62 @@
 
 OpenClash 决定已接管的请求走家庭直连、经代理节点出站，还是拒绝连接。家庭防火墙检查实际要出 WAN 的报文。
 
-### 当前推荐方案：不锁死单 IP，支持自由切换订阅
+### 全场景通用架构方法论：不锁死订阅 + 全生命周期 Fail-Closed 防泄露
 
-如果使用 [ZZProxy](https://zzproxy.online/login.html?ref=Freddy)（邀请码 `Freddy`）等成品家宽订阅，或希望在软路由上自由新增/切换多个订阅，推荐采用**「OpenClash 防泄露覆写 + 轻量直连 WAN 防 STUN」**组合：
+当用户希望兼顾「自由新增或切换订阅（如 [ZZProxy](https://zzproxy.online/login.html?ref=Freddy)，邀请码 `Freddy`）」与「在全家断电、软路由冷启动、OpenClash 崩溃/重启、电脑重启或节点偶发抖动时，均不出现任何真实 IP 与国内 DNS 泄露」，不应使用只放行单一 VPS IP 的旧式锁死方案，而应采用以下**四层纵深架构方法论**（不写死具体网卡名、节点名、LAN 网段或端口，按各自设备实际情况适配）：
 
-1. **OpenClash 防泄露覆写**：将 [`../scripts/openclash-anti-leak.rb`](../scripts/openclash-anti-leak.rb) 复制到路由器 `/etc/openclash/custom/openclash-anti-leak.rb`，并在 `/etc/openclash/custom/openclash_custom_overwrite.sh` **最前面**调用它（务必排在其他可能因找不到特定分组而 `exit 1` 的自定义脚本之前）。它会自动为极简订阅补齐纯代理 `#Proxy` DoH/DoT、`#DIRECT` `nameserver-policy`、Claude/NTP/IP/ASN 规则、STUN `REJECT` 以及防止 `udp: false` 节点回落直连的 `MATCH,REJECT`。
-2. **轻量直连 WAN 防 STUN 规则**：将 [`80-stun-guard.nft`](./80-stun-guard.nft) 放到 `/etc/nftables.d/80-stun-guard.nft`，执行 `fw4 check && /etc/init.d/firewall restart`，同时在路由器 WAN/LAN 与 OpenClash 中关闭 IPv6。它只按 RFC 5389/8489 STUN 魔数（`0x2112a442`）与常见 STUN 端口拦截直连 WAN 的 WebRTC 探测，**不限制任何机场或 VPS IP**。
-3. **运行注意**：不设单 IP 硬白名单后，如果手动关闭 OpenClash，后台仍开着的 Claude Code / Codex 会恢复走国内直连；因此挂着 AI 工具时请保持 OpenClash 开启。
+#### 核心原理：`forward` 与 `output` 职责解耦
+
+透明代理（REDIR / TPROXY / TUN）正常接管时，局域网设备访问海外的流量会先进入路由器本机的代理核心，再由代理核心作为本机进程通过 `output` 链出站；**正常情况下不会有合法的 LAN 海外流量直接穿过 `forward` 链出 WAN**。
+
+利用这一差异即可同时满足“高安全性”与“订阅灵活性”：
+1. **对 `forward`（LAN→WAN）实施 Fail-Closed 白名单**：除私有地址、动态同步的中国大陆 IPv4 集合与局域网必要转发外，其余一切直接拒绝。这样无论代理核心正在重启、尚未启动或已崩溃，内网任何设备都**不可能**通过直连把真实家宽 IP、未映射 Fake-IP、IPv6、STUN 或旁路 DNS 漏出 WAN。
+2. **对 `output`（路由器本机→WAN）保持订阅开放**：不在 `output` 上写死某一家代理服务器的 IP 白名单，使所有当前和未来新添加的订阅节点均可正常出站，仅封堵全局 IPv6、STUN、Fake-IP 段逃逸与公开已知高危 AI API 官方网段的直连。
+
+#### 四层落地方法
+
+1. **防火墙层（随系统防火墙开机先于拨号生效）**
+   - 参考模板：[`80-anti-leak-guard.nft`](./80-anti-leak-guard.nft)（若只需轻量防 WebRTC/STUN，也可选用 [`80-stun-guard.nft`](./80-stun-guard.nft)）。
+   - **适配要点**：先通过 `ubus call network.interface.wan status` 等命令确认真实 L3 出接口名（例如拨号接口 `pppoe-wan` 与底层物理口）及 Fake-IP 网段（默认 `198.18.0.0/15`）。
+   - **启动顺序**：把规则放进系统防火墙早期加载目录（如 OpenWrt `/etc/nftables.d/`），确保 `firewall` 服务在网络/PPPoE 拨号之前完成加载。
+   - **国内 IPv4 集动态同步与校验**：由路由器既有的大陆路由前缀文件定期自动生成对应的 nftables `set`（如 `79-anti-leak-cn4.nft`），生成脚本在替换前必须校验条目数量合理且**绝不包含** Fake-IP 段、公共海外 DNS 及 AI 官方 API 网段，再经过 `fw4 check` 语法检查后重载。
+   - **严格私有集与 DNS 防旁路**：私有集务必**抠除 Fake-IP 网段**（防止过期/未映射的 Fake-IP 命中私有放行）；在 `dstnat` 劫持 LAN 53 端口；在 `forward` 拦截 IPv6、STUN（Magic Cookie `0x2112a442` 与常见端口）、旁路 `53/853` 及常见国内 DoH `443` 端口，并在最后对未命中 `private4`/`cn4` 的剩余 IPv4 执行快速拒绝（TCP Reset / ICMP admin-prohibited）。
+
+2. **`dnsmasq` 停机防回退与冷启动时序层**
+   - **持久化 `no-resolv` 抵御回退**：许多 OpenClash 固件在停机、重启或异常退出时会调用 `revert_dnsmasq` 把上游恢复为运营商 DHCP/PPPoE 分配的国内 DNS，造成重启窗口内查询海外域名被 GFW DNS 投毒或直接泄露解析意图。应在系统级 `dnsmasq` 配置中持久化 `no-resolv`，使代理核心未就绪时海外域名直接返回 `REFUSED`，**宁可短时不可达也绝不询问国内 ISP DNS**。
+   - **断电冷启动 NTP 与 DoH 引导白名单**：无内置 RTC 电池的软路由在全屋断电重来时，系统时钟可能归零；若时间未校准，代理内核无法校验证书、所有 DoH/HTTPS 均会握手失败造成死锁。因此需在 `dnsmasq` 仅针对路由器本地使用的**具体 NTP 对时域名**与**国内 DoH 引导域名**保留向单个纯净国内 DNS 的解析放行，使冷启动后先完成授时与节点域名解析，再拉起代理。
+   - **取消长缓存覆盖并开启 Fake-IP 持久化**：移除强行延长缓存的 `min_cache_ttl` / `use_stale_cache` 等配置（避免 Fake-IP 1 秒 TTL 被放大成一小时旧缓存），并在 OpenClash 开启 Fake-IP 缓存持久化（`store_fakeip`），防止核心重启后常驻应用持有旧 Fake-IP 报错。
+
+3. **代理核心（Mihomo）抗抖动、防重连与自愈层**
+   - 通用覆写逻辑已集成在 [`../scripts/openclash-anti-leak.rb`](../scripts/openclash-anti-leak.rb)（务必挂载在自定义覆写入口最前）：
+   - **开启 `sniffer.override-destination: true` 与 `force-dns-mapping: true`**：一旦客户端在路由器切换/重启瞬间缓存了错误 IP 或 GFW 污染黑洞 IP，若不覆盖目标，Mihomo 会让节点去连那个假 IP 并卡死超时（诱发 Codex / Claude Code 连续报 `error sending request`）。开启目标覆盖后，核心只要嗅探到 TLS SNI 或 HTTP Host 即可自动把目的地替换回真实域名交给海外节点解析，实现自愈。
+   - **首条封堵未映射 Fake-IP**：在 `rules:` 第一条置入 `IP-CIDR,<Fake-IP段>,REJECT,no-resolve`，且必须排在 `GEOIP,private,DIRECT,no-resolve` 之前——有效映射由规则域名引擎先匹配走代理，失效映射则直接拒绝而不落入直连。
+   - **精简 DNS 并发消除 `:853` 误切换**：`dns.nameserver` 只保留 2 路经代理的持久 HTTP/2 DoH（移除与同源 DoH 重复竞速的 DoT `:853`），从根源消灭并发竞赛取消导致的大量 `context canceled` 日志，避免误触 `Auto` 健康检查和无谓的并发建连脉冲。
+   - **长连接保活与协议容灾排序**：设置 `keep-alive-idle` / `keep-alive-interval` 稳定 AI 流式长连接；`Auto` 统一采用 `fallback`，剔除明文 `socks5` 与 `DIRECT`/`COMPATIBLE`，把加密 TCP（如 VLESS REALITY）排在 UDP/QUIC（如 Hysteria2 / TUIC，晚高峰极易受 QoS 阻断）之前，并配置 `empty-fallback: REJECT`。
+
+4. **局域网高并发 / NAS / P2P 隔离原则**
+   - 通过 DHCP 静态租约锁定 NAS 或下载机的内网 IP 后，在**代理规则层**将 `SRC-IP-CIDR,<设备IP>/32,DIRECT` 与 `GEOSITE,category-public-tracker,DIRECT`、Tracker 关键字及对应 `fake-ip-filter` / `nameserver-policy` 设为直连（可向 [`openclash-anti-leak.rb`](../scripts/openclash-anti-leak.rb) 传入环境变量 `ANTI_LEAK_DIRECT_SRC_CIDRS` 自动生成）。
+   - **重要警示**：在 Fake-IP 模式下，**切勿**用防火墙源地址黑名单让设备绕过 OpenClash，因为此时 `dnsmasq` 仍在向该设备返回 `198.18.x.x` 假 IP，绕过代理核心后将导致设备完全断网或触发转发拦截。
+
+#### 两阶段实测验收方法论
+
+- **阶段 A（常态防泄露与自愈验收）**：
+  1. 出口 IP 核验一致、随机未缓存子域名 `edns.ip-api.com` 显示解析器归属海外同区；
+  2. 通过 `--resolve <AI域名>:443:<任意污染/错误IP>` 强制投喂假 IP 访问目标站，确认能在 1~2 秒内正常返回 HTTP 状态（证明 SNI 目标覆盖自愈生效，未卡死）；
+  3. 局域网直连国内公共 DoH `443` 或未走代理的海外 53/853 应被立即 TCP Reset 并命中防火墙拒绝计数；
+  4. 代理日志内 `:853` `context canceled` 与 `doesn't match any rule using DIRECT` 应为 `0`，NAS/BT 流量均匹配 `DIRECT`。
+- **阶段 B（模拟代理停机 / 断电重启 Fail-Closed 验收）**：
+  1. 在可控窗口手动停止代理核心，立即在客户端查询 AI 域名应全部返回 `REFUSED`（零国内 IP 返回）；
+  2. 同时查询路由器冷启动所需 NTP 域名仍应返回有效 IP（保障断电恢复对时）；
+  3. 直连任意海外公网 IP 与 Fake-IP 段均应在毫秒级被拒绝，且防火墙 `anti_leak_forward_overseas_blocked`、`anti_leak_fakeip_wan_blocked` 计数递增；
+  4. 重新启动代理核心待就绪后，**无需清空客户端本地 DNS 缓存**即应自动恢复正常出口与 AI 访问。
 
 ---
 
 ### 可选严格模式：单 VPS 源站白名单（仅适用于长期固定单一自建 VPS）
 
 > [!WARNING]
-> 下述双层单 IP 白名单（`90-overseas-firewall.nft` + `overseas-guard` + `overseas-endpoint`）会拒绝除指定单一 VPS IP 外的所有非大陆 IPv4 出站，包括新添加的 **ZZProxy 等第三方订阅节点**与外部 DNS。如需新增或切换其他订阅，必须先停用 `overseas-endpoint`、删除 `firewall.overseas_guard_sync`、停用 `overseas-guard`、移除 `/etc/nftables.d/90-overseas-firewall.nft`，并执行 `/etc/init.d/firewall restart` 清理残留链后再切换。
+> 下述双层单 IP 白名单（`90-overseas-firewall.nft` + `overseas-guard` + `overseas-endpoint`）会拒绝除指定单一 VPS IP 外的所有非大陆 IPv4 出站，包括新添加的 **ZZProxy 等第三方订阅节点**与外部 DNS。如需新增或切换其他订阅，必须先停用 `overseas-endpoint`、删除 `firewall.overseas_guard_sync`、停用 `overseas-guard`、移除 `/etc/nftables.d/90-overseas-firewall.nft`，并执行 `/etc/init.d/firewall restart` 清理残留链后再切换。对于大多数家庭用户，更推荐上方**不锁死订阅的全生命周期 Fail-Closed 方案**。
 
 若OpenClash 选择家庭直连，而该严格防火墙拒绝该连接，请求就会失败。抵达 VPS 后，住宅出口和 VPS 出口仍由 Xray 按账号和目标站选择。
 
