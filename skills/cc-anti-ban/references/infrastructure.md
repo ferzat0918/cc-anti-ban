@@ -34,9 +34,26 @@
 
 ## 4. 家庭防火墙与 OpenClash
 
-OpenClash 决定已接管的请求从家里直连、经哪个协议进 VPS，或拒绝连接。家庭防火墙检查实际要出 WAN 的报文。若 OpenClash 选择家庭直连，而防火墙拒绝该连接，请求就会失败。抵达 VPS 后，住宅出口和 VPS 出口仍由 Xray 按账号和目标站选择。
+OpenClash 决定已接管的请求走家庭直连、经代理节点出站，还是拒绝连接。家庭防火墙检查实际要出 WAN 的报文。
 
-### WAN 上的判定顺序
+### 当前推荐方案：不锁死单 IP，支持自由切换订阅
+
+如果使用 [ZZProxy](https://zzproxy.online/login.html?ref=Freddy)（邀请码 `Freddy`）等成品家宽订阅，或希望在软路由上自由新增/切换多个订阅，推荐采用**「OpenClash 防泄露覆写 + 轻量直连 WAN 防 STUN」**组合：
+
+1. **OpenClash 防泄露覆写**：将 [`../scripts/openclash-anti-leak.rb`](../scripts/openclash-anti-leak.rb) 复制到路由器 `/etc/openclash/custom/openclash-anti-leak.rb`，并在 `/etc/openclash/custom/openclash_custom_overwrite.sh` **最前面**调用它（务必排在其他可能因找不到特定分组而 `exit 1` 的自定义脚本之前）。它会自动为极简订阅补齐纯代理 `#Proxy` DoH/DoT、`#DIRECT` `nameserver-policy`、Claude/NTP/IP/ASN 规则、STUN `REJECT` 以及防止 `udp: false` 节点回落直连的 `MATCH,REJECT`。
+2. **轻量直连 WAN 防 STUN 规则**：将 [`80-stun-guard.nft`](./80-stun-guard.nft) 放到 `/etc/nftables.d/80-stun-guard.nft`，执行 `fw4 check && /etc/init.d/firewall restart`，同时在路由器 WAN/LAN 与 OpenClash 中关闭 IPv6。它只按 RFC 5389/8489 STUN 魔数（`0x2112a442`）与常见 STUN 端口拦截直连 WAN 的 WebRTC 探测，**不限制任何机场或 VPS IP**。
+3. **运行注意**：不设单 IP 硬白名单后，如果手动关闭 OpenClash，后台仍开着的 Claude Code / Codex 会恢复走国内直连；因此挂着 AI 工具时请保持 OpenClash 开启。
+
+---
+
+### 可选严格模式：单 VPS 源站白名单（仅适用于长期固定单一自建 VPS）
+
+> [!WARNING]
+> 下述双层单 IP 白名单（`90-overseas-firewall.nft` + `overseas-guard` + `overseas-endpoint`）会拒绝除指定单一 VPS IP 外的所有非大陆 IPv4 出站，包括新添加的 **ZZProxy 等第三方订阅节点**与外部 DNS。如需新增或切换其他订阅，必须先停用 `overseas-endpoint`、删除 `firewall.overseas_guard_sync`、停用 `overseas-guard`、移除 `/etc/nftables.d/90-overseas-firewall.nft`，并执行 `/etc/init.d/firewall restart` 清理残留链后再切换。
+
+若OpenClash 选择家庭直连，而该严格防火墙拒绝该连接，请求就会失败。抵达 VPS 后，住宅出口和 VPS 出口仍由 Xray 按账号和目标站选择。
+
+### 严格模式 WAN 上的判定顺序
 
 下面两条链只处理匹配实际 WAN 出接口的流量。`forward` 看到从 LAN 设备转发的报文，`output` 看到路由器本机程序发出的报文。
 

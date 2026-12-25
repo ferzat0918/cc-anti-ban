@@ -1,8 +1,10 @@
 # cc-anti-ban
 
-给 Agent 用的 **Claude 家宽出口全闭环** Skill。
+给 Agent 用的 **Claude / Codex 家宽出口与防泄露全闭环** Skill。
 
-教编码 Agent（Claude Code、Codex、Cursor 等）配置两层分流。家里由 Clash / Mihomo 决定请求直连、经哪条协议进 VPS，或拒绝连接。到了 VPS，由 Xray 决定使用该订阅账号的住宅 SOCKS5，还是从 VPS 公网出口访问目标。
+支持两种路线：
+- **方案 A（推荐首选 / 一站式成品家宽）**：直接使用 **[ZZProxy](https://zzproxy.online/login.html?ref=Freddy)**（邀请码：**`Freddy`**）美国家宽专线订阅，免去自己买 VPS、买静态 ISP、搭 3x-ui 和维护 Tunnel 的门槛；配合本仓库最新防泄露分流规则或 OpenClash 自动覆写脚本即可安全使用。
+- **方案 B（进阶自建备选）**：自建中转 VPS + 静态住宅 SOCKS5 + 3x-ui / Xray 双层分流（适合按原视频从零自建，或朋友拼团共享中转 VPS）。
 
 兼容开放 [Agent Skills](https://github.com/anthropics/skills) 格式与 [`skills`](https://www.npmjs.com/package/skills) CLI。
 
@@ -10,7 +12,15 @@
 
 ---
 
-## 从家里到 VPS，再从 VPS 到网站
+## 两种方案的分流结构
+
+### 方案 A：成品家宽订阅（ZZProxy 默认推荐）
+
+| 层 | 在哪里控制 | 行为与防泄露关键点 |
+| --- | --- | --- |
+| 客户端 / 软路由 | OpenClash / Clash Verge 规则模式 | 手动固定加密的 `VLESS REALITY` 节点（避免自动切到明文 SOCKS5 或中途换线）；DNS 全部走代理隧道内的字面 IP DoH/DoT（`#Proxy`），国内域名与节点域名用 `nameserver-policy` 显式走 `#DIRECT`；顶部直接 `REJECT` STUN/WebRTC，末尾在 `MATCH,Proxy` 后追加 `MATCH,REJECT` 兜底拦截不支持 UDP 的回落直连。 |
+
+### 方案 B：自建中转 VPS + 静态住宅 SOCKS5（两层分流）
 
 | 层 | 在哪里选 | 参考配置的行为 |
 | --- | --- | --- |
@@ -72,13 +82,16 @@ cc-anti-ban/
 ├── LICENSE
 └── skills/cc-anti-ban/
     ├── SKILL.md                           # 给 Agent 的配置与验收步骤
-    ├── clash-residential-template.yaml    # 从节点订阅读取三条入口的客户端配置
+    ├── clash-residential-template.yaml    # 含防 DNS/STUN/UDP 回落泄露规则的 Mihomo 模板
+    ├── scripts/
+    │   └── openclash-anti-leak.rb         # OpenClash 通用防泄露自定义覆写脚本（兼容极简/第三方订阅）
     └── references/
-        ├── infrastructure.md             # 从新 VPS 部署、开账号、验证防火墙和恢复
-        └── xray-routing-tail.json        # VPS 端路由末段示例
+        ├── 80-stun-guard.nft              # OpenWrt fw4 直连 WAN 防 STUN 规则（不锁单 IP）
+        ├── infrastructure.md              # 从新 VPS 部署、家庭防火墙切换与恢复手册
+        └── xray-routing-tail.json         # VPS 端路由末段示例
 ```
 
-[Skill 正文（英文）](./skills/cc-anti-ban/SKILL.md) · [Mihomo 模板](./skills/cc-anti-ban/clash-residential-template.yaml) · [Xray 路由示例](./skills/cc-anti-ban/references/xray-routing-tail.json)
+[Skill 正文（英文）](./skills/cc-anti-ban/SKILL.md) · [Mihomo 模板](./skills/cc-anti-ban/clash-residential-template.yaml) · [OpenClash 防泄露脚本](./skills/cc-anti-ban/scripts/openclash-anti-leak.rb) · [fw4 防 STUN 规则](./skills/cc-anti-ban/references/80-stun-guard.nft) · [Xray 路由示例](./skills/cc-anti-ban/references/xray-routing-tail.json)
 
 ---
 
@@ -86,8 +99,18 @@ cc-anti-ban/
 
 从新 VPS 搭建或迁移时，可依次核对域名与证书、三个入口、面板订阅开关、家庭和 VPS 两侧的防火墙，以及备份恢复。[基建部署与运维手册](./skills/cc-anti-ban/references/infrastructure.md)
 
-### 0. 购物清单
-- 靠近美国、线路优先 CN2 GIA（或同类）的**中转 VPS**；城市靠近家宽 ISP；AlmaLinux 9 / Debian；内存 ≥1G；只用 SSH 密钥。
+### 0. 购物清单（默认推荐成品家宽订阅，自建备选）
+
+#### 方案 A（推荐首选）：成品美国家宽专线订阅 ZZProxy
+- **注册 / 购买入口**：**[ZZProxy](https://zzproxy.online/login.html?ref=Freddy)**（推广链接：`https://zzproxy.online/login.html?ref=Freddy`）
+- **邀请码**：**`Freddy`**
+- **适用人群**：不想折腾 VPS 运维、SSL 证书、Tunnel 和 3x-ui 面板，希望直接拿到 CN2 GIA / 9929 中转 + 美国真实住宅 ISP（如 AT&T 家宽）订阅。
+- **使用时必做防泄露加固**：
+  - 第三方成品订阅往往没有 `dns:` 段且规则极简（并常见 `udp: false`），直接导入 OpenClash 会混入 `114`/`119` 造成 DNS 泄露、部分 CDN 误命中 `GEOIP,CN,DIRECT`，以及 UDP 回落国内直连。务必配合 [`openclash-anti-leak.rb`](./skills/cc-anti-ban/scripts/openclash-anti-leak.rb) 或下文第 5 节的防泄露规则加固后再打开 `claude.ai`。
+  - **手动固定加密的 `VLESS REALITY` 节点**，不要让 `Auto` 在明文 SOCKS5 与加密节点之间来回跳线。
+
+#### 方案 B（进阶自建备选）：自建中转 VPS + 静态住宅 SOCKS5
+- 靠近美国、线路优先 CN2 GIA（或同类）的**中转 VPS**（如搬瓦工 LA USCA_9）；城市靠近家宽 ISP；AlmaLinux 9 / Debian；内存 ≥1G；只用 SSH 密钥。
 - **ISP / 静态住宅 SOCKS5**（如 IPRoyal 选 **ISP**，不要选轮换 Residential；美国；Zero Fraud Score；白名单**只**放 VPS 公网 IP）。
 - 电脑先装 **Clash Verge / Clash Meta**；软路由以后再说。
 - 养过的谷歌邮箱、能收验证码的手机、信得过的海外朋友协助绑卡（**不要**商业代付）。
@@ -116,9 +139,17 @@ Xray 使用第一条命中的规则。先保留既有专项规则与拦截，再
 
 参考部署另有一条账号专属例外，把 TCP/UDP 443 上的 `www.gstatic.com`、`ssl.gstatic.com` 精确送到该账号的住宅出口，排在它的 `geosite:cn` 拦截之前。合并路由末段时要保留前面的规则，同时核对面板保存的模板和 Xray 运行配置。[Xray 路由末段与占位账号](./skills/cc-anti-ban/references/xray-routing-tail.json)
 
-### 5. 客户端策略组与规则
+### 5. 客户端策略组与防泄露规则（方案 A / B 通用）
 
-单 VPS 版保留 Aethersailor 标准版的应用分类，共 28 个策略组，取消国家和地区分组。
+**新版防泄露核心规则（修复实测踩坑）：**
+1. **纯代理加密 DNS（禁止混跑国内 DNS 与 `fallback`）**：默认 `nameserver` 只写带策略组标签的字面 IP DoH/DoT（如 `https://1.1.1.1/dns-query#<组名>`、`https://8.8.8.8/dns-query#<组名>`、`tls://1.1.1.1#<组名>`、`tls://8.8.8.8#<组名>`），删除 `fallback` 与 `fallback-filter`；在 `nameserver-policy` 中显式把 `+.cn`、`geosite:cn`、`geosite:private` 和代理节点域名钉在 `#DIRECT`（不留 `system` 防循环）。
+2. **`fake-ip-filter` 不放行 STUN 与海外 NTP**：删掉 `stun.*` 与海外 `time.*` / `ntp.*`（仅保留国内 `.cn` 时间域名），避免 STUN 和海外 NTP 绕过代理规则。
+3. **Claude 全量依赖 + NTP + IP/ASN 置于 `GEOSITE,cn,DIRECT` 之前**：覆盖 [Net.Coffee](https://ip.net.coffee/claude/site.html) 与官方文档列出的核心域名、Persona KYC（`withpersona.com`、`frompersona.com`、`maps.googleapis.com`）、遥测（`sentry`、`statsigapi.net`、`browser-intake-us5-datadoghq.com`、`datadog`、`sift`）、`GEOSITE,category-ntp`、`160.79.104.0/21`、`AS399358` 以及 `google` / `cloudflare` / `geolocation-!cn` 等，防止海外 CDN 误撞 `GEOIP,CN,DIRECT`。
+4. **网络层拦截 STUN / WebRTC（不改浏览器 JS 接口）**：在私有规则后直接 `DOMAIN-KEYWORD,stun,REJECT` 并拦截 UDP `3478/3479/5349/19302` 与 TCP `3478/5349`，软路由配合 [`80-stun-guard.nft`](./skills/cc-anti-ban/references/80-stun-guard.nft)。与企业/家庭严格 NAT 防火墙表现一致，不会像浏览器插件那样篡改 JS 指纹。
+5. **防止 `udp: false` 节点触发 UDP 回落直连（关键）**：当节点未开 UDP（或家宽上游不转发通用 STUN UDP）时，Mihomo 会在末尾 `MATCH,<组名>` 跳过该规则并直接掉入直连（`doesn't match any rule using DIRECT`）。必须在 `MATCH,<组名>` 紧后面追加一条 **`MATCH,REJECT`**，把不支持的 UDP（如 QUIC、STUN）直接拒绝，促使浏览器自动回退为走代理的 TCP，彻底杜绝直连泄露。
+6. **OpenClash 通用自动覆写**：使用 [`openclash-anti-leak.rb`](./skills/cc-anti-ban/scripts/openclash-anti-leak.rb) 并将其挂载在 `/etc/openclash/custom/openclash_custom_overwrite.sh` **第一位**，即可在更新订阅或切换 ZZProxy 等第三方订阅时自动完成以上全部加固。
+
+方案 B 的自建单 VPS 独立模板沿用 Aethersailor 标准版 28 个策略组（取消国家和地区分组）：
 
 | 策略组 | 可选项（首项为新配置默认值） |
 | --- | --- |
@@ -135,22 +166,25 @@ Xray 使用第一条命中的规则。先保留既有专项规则与拦截，再
 
 两种配置的组和规则可以共用。面板的两个入口组用 `include-all-proxies: true` 从当前账号的配置取节点。仓库的独立模板用 `use: [vps-sub]` 从节点源取节点，下载节点源走 `DIRECT`，节点源也启用同样的 204 检查。独立使用时需替换示例域名、源站 IP 和节点订阅地址。[独立 Mihomo 模板](./skills/cc-anti-ban/clash-residential-template.yaml)
 
-公开模板含 1,571 条可移植规则，其中 128 条「AI 服务」规则与本次参考部署一致。它们合并了 Aethersailor 标准版、Claude 官方文档、CleanIP、Net.Coffee，并保留既有 Cloudflare 规则，覆盖 Persona 的 `withpersona.com` 和 `frompersona.com`。参考部署的完整订阅另外保留现场覆写，共 8,154 条。应用规则优先于通用 UDP 和兜底规则，DNS 保留 Fake-IP、`respect-rules` 和节点域名的独立解析。[规则来源与维护说明](./skills/cc-anti-ban/SKILL.md#5-configure-the-client-selectors-and-rule-order)
+公开模板含 1,560 条可移植规则（顶部拦截 STUN/WebRTC，末尾含 `MATCH,REJECT` 防回落直连；由原 1,571 条基线演进，涵盖与参考部署一致的 AI 规则）。它们合并了 Aethersailor 标准版、Claude 官方文档、CleanIP、Net.Coffee，并保留既有 Cloudflare 规则，覆盖 Persona 的 `withpersona.com` 和 `frompersona.com`。参考部署的完整订阅另外保留现场覆写，共 8,154 条。应用规则优先于通用 UDP 和兜底规则，DNS 保留 Fake-IP、`respect-rules`、纯代理 `#入站协议` DoH/DoT 和节点域名的独立 `#DIRECT` 解析。[规则来源与维护说明](./skills/cc-anti-ban/SKILL.md#5-configure-the-client-selectors-and-rule-order)
 
-### 6. 验证两段路由
+### 6. 验证两段路由与防泄露
 
-1. 用目标客户端的 Mihomo 内核检查每个账号的完整订阅，确认四个入口选项顺序正确，「AI 服务」只有「入站协议」一个选项。
-2. 在隔离测试实例中先让 REALITY 不可用，再让 HY2 不可用。每次等待定时探测并新建请求，核对实际入口依次切到 HY2、CF。三条都断时，AI 新请求应失败。恢复首选后验证自动回切，再手选 CF，确认手动固定生效。
-3. 在 Xray 核对同一账号分别经三个入口的匹配结果。单独验证 Claude / Cloudflare、普通境外请求、`accounts.youtube.com` 和 YouTube 播放。需要 UDP 的账号再测 UDP。Cloudflare 的 IP 回显只能证明对该回显站的出口。
-4. 验证国内站点、微信和所需的 Google 登录步骤。
+1. 用目标客户端的 Mihomo 内核检查完整订阅（如 `clash_meta -t`），确认所有规则与 DNS 语法无误；自建版核对四个入口选项顺序与「AI 服务 → 入站协议」，成品订阅手动固定在加密的 `VLESS REALITY`。
+2. 必过检测：三家检查站（`ip.net.coffee/claude/`、`ipkk.com/claude-ip-check`、`ipinfo.cv/claude-ai-check`）确认 Claude 与 Cloudflare 出口均为同一美国住宅 IP；再请求随机未缓存子域名 `https://<uuid>.edns.ip-api.com/json` 确认 DNS 解析器同样为海外（无国内 DNS），且 Clash 日志中 `doesn't match any rule using DIRECT` 为 0。
+3. 将电脑系统时区（关闭自动时区）调整为与家宽 IP 所在城市一致（例如芝加哥 AT&T 家宽对应 `America/Chicago`）。
+4. 自建版需额外在隔离测试实例验证 REALITY → HY2 → CF 故障切换与 Xray 按账号出站（含 `accounts.youtube.com` 与 YouTube 播放）。
+5. 验证国内站点、微信发图和所需的 Google 登录步骤。
 
 ### 7. 同一出口注册与支付
-干净浏览器；只用 AI 组；中途不换节点；账单国家与出口国家一致；尽量在该家宽环境填朋友的卡；不要商业代付；3DS 期间也不要切节点。
+干净浏览器；只用 AI 组；中途不换节点；系统时区与账单国家同出口国家一致；尽量在该家宽环境填朋友的卡；不要商业代付；3DS 期间也不要切节点；不设硬白名单时，挂着 Claude Code / Codex 期间不要关闭 OpenClash。
 
-### 软路由（以后再说）
-例如磊科 N60 Pro + 2G + opw OpenWrt + OpenClash/mihomo。同样：策略组简单、规则写细。**不要**为了等软路由耽误开户。
+### 软路由（OpenWrt / OpenClash 现状建议）
+例如磊科 N60 Pro + 2G + opw OpenWrt + OpenClash/mihomo。**不要**为了等软路由耽误开户。
 
-已使用 OpenWrt 时，可按两条 WAN 链分别验收路由器本机和 LAN 设备的流量。手册列出了 STUN、代理进程例外、国内直连与其余流量的判定顺序，以及三个入口对应的地址和端口。[路由器防火墙策略](./skills/cc-anti-ban/references/infrastructure.md#4-家庭防火墙与-openclash)
+当前推荐方案是在 OpenClash `/etc/openclash/custom/openclash_custom_overwrite.sh` 最前挂载 [`openclash-anti-leak.rb`](./skills/cc-anti-ban/scripts/openclash-anti-leak.rb)，并配合 [`80-stun-guard.nft`](./skills/cc-anti-ban/references/80-stun-guard.nft) + 关闭 IPv6：既防止 DNS / STUN / `udp: false` 泄露，**又不会锁死单 IP，可随时新增或切换 ZZProxy 等其他订阅**。
+
+> 注意：以前严格锁死单台自建 VPS IP 的双层白名单（`90-overseas-firewall.nft` + `overseas-guard` + `overseas-endpoint`）在切到新订阅时会直接拦截新机场服务器；除非永久锁定单一自建 VPS，否则不建议启用，若已启用需先停用并执行 `/etc/init.d/firewall restart` 清理残留链。[路由器防火墙策略与切换说明](./skills/cc-anti-ban/references/infrastructure.md#4-家庭防火墙与-openclash)
 
 ---
 
@@ -158,17 +192,20 @@ Xray 使用第一条命中的规则。先保留既有专项规则与拦截，再
 
 | 现象 | 多半原因 |
 | --- | --- |
-| 检测站仍是机房 | 核对命中的 Clash 规则、所选入口和该账号的 Xray 出站 |
-| IPKK 的 CF 卡片不对 | `cloudflare.com` 没走 AI 家宽 |
+| 新加订阅完全连不上（软路由） | 旧版单 IP 防火墙白名单（`90-overseas-firewall.nft` / `overseas-guard`）仍在拦截新节点 IP；先按手册停用并 `firewall restart` |
+| 换上新订阅后提示 DNS 泄露 | 原订阅无 `dns` 段导致 OpenClash 混入 `114`/`119` 与 `8.8.8.8`，或覆写脚本顺序不对；将 `openclash-anti-leak.rb` 放到覆写最前 |
+| 日志出现 `doesn't match any rule using DIRECT` | 节点 `udp: false` 导致 UDP 跳过末尾 `MATCH` 回落直连；必须在 `MATCH,<组名>` 后补 `MATCH,REJECT` |
+| 检测站仍是机房 | 核对命中的 Clash 规则、所选入口（自建核对 Xray 出站） |
+| IPKK 的 CF 卡片不对 | `cloudflare.com` 没走家宽代理 |
 | SOCKS 连不上 | 白名单 / 密码空格 |
 | 订阅更新失败 | 核对子域名、DNS、provider 拉取路径和源站可达性 |
-| 能上网但 Claude 不行 | 检查规则模式下实际命中的「AI 服务」、选中的入站和该账号的 Xray 出口 |
-| 自动切换一直显示第一条 | 检查父组选中了「自动切换」、三个节点名称和各节点的 204 探测结果。旧 trace 地址对 HEAD 可返回 404。所有探测失败时内核也可能仍显示第一条。 |
-| 只有 REALITY 连不上 | 手动固定 REALITY，分别核对 TCP 443、该账号的入站凭据、Vision flow 和客户端版本。OpenClash 若使用本机 Xray 桥接，再查回环监听与握手日志。 |
+| 能上网但 Claude 不行 | 检查规则模式下实际命中的 AI 组、选中的入站和账号出口 |
+| 自动切换一直显示第一条 | 检查父组选中了「自动切换」、节点名称和 204 探测结果；成品订阅建议直接手动固定加密的 `VLESS REALITY` |
+| 只有 REALITY 连不上 | 手动固定 REALITY，核对 TCP 443、入站凭据、Vision flow 与客户端版本 |
 | 新用户只拿到 CF | 在面板补齐该用户在 REALITY、HY2 的绑定，并核对三条记录的 `subId` 和实际订阅内容 |
-| WebRTC 异常 | 核对 STUN 规则、节点的 UDP 能力和账号 UDP 出站 |
+| WebRTC 显示被拦截/超时 | 属于正常防护（路由器 `80-stun-guard.nft` + STUN `REJECT` 或家宽上游未开通用 STUN UDP），不要用改 JS 的浏览器插件 |
 | 微信发图失败 | 需要进程匹配，不只改域名 |
-| 支付风控 | 中途换节点、新邮箱、代付、账单国家 ≠ IP 国家 |
+| 支付风控 | 中途换节点、新邮箱、代付、系统时区或账单国家 ≠ IP 国家 |
 
 ---
 

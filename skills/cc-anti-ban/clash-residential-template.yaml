@@ -1,6 +1,7 @@
 # Clash / Mihomo 独立订阅模板。将 example.net、192.0.2.10 及 vps-sub.url 换成自己的值。
 # vps-sub 经 DIRECT 下载节点。请让节点源依次提供 01 REALITY 直连、02 Hysteria2 备用、☁️ Cloudflare Tunnel。
-# AI 服务规则优先于通用服务和 UDP 规则。部署专有规则可由面板的完整订阅下发。
+# AI 服务规则优先于通用服务和 UDP 规则；顶部拦截直连 STUN/WebRTC，末尾 MATCH,REJECT 防止 udp:false 节点回落直连。
+# 部署专有规则可由面板的完整订阅下发。
 # 标准分组和公开规则改编自 Aethersailor / Custom_OpenClash_Rules，保留来源署名。
 # https://github.com/Aethersailor/Custom_OpenClash_Rules/tree/8335eb2b8205ca2e3573cd7267d5b1e423637084
 # 此改编模板采用 CC BY-SA 4.0。https://creativecommons.org/licenses/by-sa/4.0/
@@ -28,38 +29,26 @@ dns:
   nameserver:
   - https://1.1.1.1/dns-query#入站协议
   - https://8.8.8.8/dns-query#入站协议
-  - https://dns.cloudflare.com/dns-query#入站协议
-  - https://dns.google/dns-query#入站协议
-  fallback:
-  - https://1.1.1.1/dns-query#入站协议
-  - https://8.8.8.8/dns-query#入站协议
   - tls://1.1.1.1#入站协议
   - tls://8.8.8.8#入站协议
-  fallback-filter:
-    geoip: true
-    geoip-code: CN
-    geosite:
-    - gfw
-    ipcidr:
-    - 240.0.0.0/4
   nameserver-policy:
     +.cn:
-    - https://doh.pub/dns-query
-    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query#DIRECT
+    - https://dns.alidns.com/dns-query#DIRECT
     +.example.net:
-    - https://doh.pub/dns-query
-    - https://dns.alidns.com/dns-query
-    - system
+    - https://doh.pub/dns-query#DIRECT
+    - https://dns.alidns.com/dns-query#DIRECT
     geosite:cn:
-    - https://doh.pub/dns-query
-    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query#DIRECT
+    - https://dns.alidns.com/dns-query#DIRECT
     geosite:private:
-    - system
-    - 223.5.5.5
+    - 223.5.5.5#DIRECT
+    - 119.29.29.29#DIRECT
   proxy-server-nameserver:
-  - https://doh.pub/dns-query
-  - https://dns.alidns.com/dns-query
-  - 223.5.5.5
+  - https://doh.pub/dns-query#DIRECT
+  - https://dns.alidns.com/dns-query#DIRECT
+  - 223.5.5.5#DIRECT
+  - 119.29.29.29#DIRECT
   fake-ip-filter:
   - '*.lan'
   - '*.local'
@@ -74,17 +63,9 @@ dns:
   - geosite:private
   - '*.cn'
   - +.cn
-  - stun.*.*
-  - stun.*.*.*
-  - time.*.com
-  - time.*.gov
   - time.*.edu.cn
-  - time.*.apple.com
-  - ntp.*.com
   - ntp.*.com.cn
   - +.market.xiaomi.com
-  - +.stun.*.*
-  - +.stun.*.*.*
 tun:
   enable: true
   stack: system
@@ -410,6 +391,13 @@ rules:
 - GEOIP,cloudflare,AI 服务,no-resolve
 - GEOSITE,private,🎯 全球直连
 - GEOIP,private,🎯 全球直连,no-resolve
+- DOMAIN-KEYWORD,stun,REJECT
+- AND,((NETWORK,UDP),(DST-PORT,3478)),REJECT
+- AND,((NETWORK,UDP),(DST-PORT,3479)),REJECT
+- AND,((NETWORK,UDP),(DST-PORT,5349)),REJECT
+- AND,((NETWORK,UDP),(DST-PORT,19302)),REJECT
+- AND,((NETWORK,TCP),(DST-PORT,3478)),REJECT
+- AND,((NETWORK,TCP),(DST-PORT,5349)),REJECT
 - PROCESS-NAME-REGEX,(?i)^(WeChat|WeChatAppEx|WeChatHelper|XPlayer|WeApp|Weixin|微信).*$,DIRECT
 - PROCESS-PATH-REGEX,(?i).*/WeChat\.app/.*$,DIRECT
 - PROCESS-PATH-REGEX,(?i).*xinWeChat.*$,DIRECT
@@ -1805,25 +1793,6 @@ rules:
 - GEOIP,facebook,🌐 社交媒体,no-resolve
 - GEOIP,google,🇬 谷歌服务,no-resolve
 - GEOIP,netflix,🎥 Netflix,no-resolve
-- AND,((NETWORK,udp),(DST-PORT,3478)),入站协议
-- AND,((NETWORK,udp),(DST-PORT,3479)),入站协议
-- AND,((NETWORK,udp),(DST-PORT,5349)),入站协议
-- AND,((NETWORK,udp),(DST-PORT,19302)),入站协议
-- AND,((NETWORK,udp),(DST-PORT,19303)),入站协议
-- AND,((NETWORK,udp),(DST-PORT,19304)),入站协议
-- AND,((NETWORK,udp),(DST-PORT,19305)),入站协议
-- AND,((NETWORK,udp),(DST-PORT,19306)),入站协议
-- AND,((NETWORK,udp),(DST-PORT,19307)),入站协议
-- AND,((NETWORK,udp),(DST-PORT,19308)),入站协议
-- AND,((NETWORK,udp),(DST-PORT,19309)),入站协议
-- DOMAIN-SUFFIX,stun.l.google.com,入站协议
-- DOMAIN-SUFFIX,stun1.l.google.com,入站协议
-- DOMAIN-SUFFIX,stun2.l.google.com,入站协议
-- DOMAIN-SUFFIX,stun3.l.google.com,入站协议
-- DOMAIN-SUFFIX,stun4.l.google.com,入站协议
-- DOMAIN-SUFFIX,stun.cloudflare.com,入站协议
-- DOMAIN-SUFFIX,global.stun.twilio.com,入站协议
-- DOMAIN-KEYWORD,stun.,入站协议
 - DOMAIN-SUFFIX,googlevideo.com,入站协议
 - DOMAIN-SUFFIX,youtu.be,入站协议
 - DOMAIN-SUFFIX,ytimg.com,入站协议
@@ -1840,3 +1809,4 @@ rules:
 - DST-PORT,81-442,🔀 非标端口
 - DST-PORT,444-65535,🔀 非标端口
 - MATCH,🐟 漏网之鱼
+- MATCH,REJECT

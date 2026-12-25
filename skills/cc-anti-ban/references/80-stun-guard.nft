@@ -1,0 +1,29 @@
+# Block direct-WAN WebRTC/STUN leaks without restricting any proxy server IP or subscription.
+# Install on OpenWrt fw4 at /etc/nftables.d/80-stun-guard.nft, then run: fw4 check && /etc/init.d/firewall restart
+define stun_guard_wan = { "eth1", "pppoe-wan" }
+
+counter stun_guard_udp_cookie_blocked { }
+counter stun_guard_udp_ports_blocked { }
+counter stun_guard_tcp_ports_blocked { }
+
+chain stun_guard_reject {
+    limit rate 6/minute burst 5 packets log prefix "STUN blocked " level info
+    reject with icmpx type admin-prohibited
+}
+
+chain stun_guard_check {
+    # RFC 5389/8489 STUN magic cookie (covers nonstandard UDP ports too)
+    meta l4proto udp udp length >= 28 @th,64,16 & 0xc000 == 0 @th,96,32 0x2112a442 counter name stun_guard_udp_cookie_blocked jump stun_guard_reject
+    udp dport { 3478, 3479, 5349, 19302 } counter name stun_guard_udp_ports_blocked jump stun_guard_reject
+    tcp dport { 3478, 5349 } counter name stun_guard_tcp_ports_blocked jump stun_guard_reject
+}
+
+chain stun_guard_forward {
+    type filter hook forward priority 10; policy accept;
+    oifname $stun_guard_wan jump stun_guard_check
+}
+
+chain stun_guard_output {
+    type filter hook output priority 10; policy accept;
+    oifname $stun_guard_wan jump stun_guard_check
+}
